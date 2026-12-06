@@ -4755,7 +4755,26 @@ async def doctor():
         else:
             checks.append({"check": "gpu_device_access", "status": "ok",
                            "detail": nodes_detail, "fix": None})
+# Vulkan / NCNN sanity check
+if os.getenv("VULKAN_BACKEND", "").lower() == "true":
+    try:
+        import ncnn
 
+        gpu_count = ncnn.get_gpu_count()
+
+        checks.append({
+            "check": "ncnn_vulkan_gpu",
+            "status": "ok" if gpu_count > 0 else "fail",
+            "detail": f"ncnn detected {gpu_count} Vulkan GPUs",
+            "fix": None if gpu_count > 0 else "ncnn cannot see a Vulkan GPU"
+        })
+    except Exception as ex:
+        checks.append({
+            "check": "ncnn_vulkan_gpu",
+            "status": "fail",
+            "detail": str(ex),
+            "fix": "Verify ncnn Vulkan installation"
+        })
     # 4) onnx_provider_pkg — the right onnxruntime build (no vendor shadowing).
     avail = set(ort.get_available_providers()) if ONNX_AVAILABLE else set()
     gpu_eps = avail & set(_NON_CPU_PROVIDERS)
@@ -4763,7 +4782,13 @@ async def doctor():
         checks.append({"check": "onnx_provider_pkg", "status": "warn",
                        "detail": "onnxruntime not importable in this image",
                        "fix": "Use an image that ships onnxruntime (docker7 variants do)."})
-    elif state.use_gpu and not gpu_eps and (has_dri or has_dxg or nvidia_ok):
+    elif (
+    state.use_gpu
+    and os.getenv("VULKAN_BACKEND", "").lower() != "true"
+    and not gpu_eps
+    and (has_dri or has_dxg or nvidia_ok)
+):
+    # depreciated to fix Vulcan elif state.use_gpu and not gpu_eps and (has_dri or has_dxg or nvidia_ok):
         # Only a *shadowed/wrong* build: GPU intent + a GPU device is actually
         # present, yet no GPU EP. On a plain CPU image (no device) USE_GPU
         # defaults to "true", so without this guard a CPU box would false-fail.

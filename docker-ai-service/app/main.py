@@ -4809,7 +4809,7 @@ async def doctor():
             detail += " (Vulkan/ncnn image — ONNX GPU EPs not expected)"
         checks.append({"check": "onnx_provider_pkg", "status": "ok",
                        "detail": detail, "fix": None})
-
+        
     # 4b) rocm_provider_loadable - "available" only means compiled in (issue #98): the ROCm EP
     #     library must also load against the ROCm libraries in this image.
     if "ROCMExecutionProvider" in avail:

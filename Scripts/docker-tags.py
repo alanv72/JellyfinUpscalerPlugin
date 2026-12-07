@@ -13,7 +13,7 @@ def compose_tags(version, revision, suffix, channel):
         raise ValueError("Expected a Git commit revision")
     if suffix not in ("", "-amd", "-intel", "-apple", "-vulkan", "-cpu", "-converter"):
         raise ValueError("Unknown backend suffix")
-    image = "kuscheltier/jellyfin-ai-upscaler"
+    image = "alanv72/jellyfin-ai-upscaler"
     if channel == "candidate":
         # A candidate never changes Watchtower targets or final version pins.
         return [f"{image}:rc-v{version}-{revision}{suffix}",

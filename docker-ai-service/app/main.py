@@ -4210,6 +4210,7 @@ _NON_CPU_PROVIDERS = frozenset({
     "OpenVINOExecutionProvider", "ROCMExecutionProvider",
     "MIGraphXExecutionProvider", "CoreMLExecutionProvider",
     "DmlExecutionProvider",
+    "VulkanComputeProvider",
 })
 
 
@@ -4598,6 +4599,8 @@ def _detect_backend() -> str:
     when no model is loaded yet. Returns one clean key:
     nvidia | amd | intel | intel-wsl2 | apple | directml | cpu."""
     providers = state.providers or []
+    if any("VulkanCompute" in p for p in providers) or os.getenv("VULKAN_BACKEND", "").lower() == "true":
+        return "vulkan"
     if any("Tensorrt" in p or "CUDA" in p for p in providers):
         return "nvidia"
     if any("ROCM" in p or "MIGraphX" in p for p in providers):
@@ -4685,6 +4688,9 @@ async def doctor():
         "apple": "Apple Silicon runs natively (install-native-macos.sh); "
                  "Docker cannot pass the Apple GPU.",
         "directml": "DirectML needs a Windows host with a DX12-capable GPU.",
+        "vulkan": "Pass the render node: `--device=/dev/dri` + the HOST's numeric "
+                  "render GID (`group_add: [\"<gid>\"]`, from `stat -c '%g' /dev/dri/renderD128` "
+                  "on the host). Vulkan/ncnn uses the same DRI devices as Intel.",
     }
 
     # 1) backend — info only.
@@ -4755,15 +4761,40 @@ async def doctor():
         else:
             checks.append({"check": "gpu_device_access", "status": "ok",
                            "detail": nodes_detail, "fix": None})
+    # 3c) Vulkan / ncnn GPU presence (only meaningful on the vulkan image)
+    if os.getenv("VULKAN_BACKEND", "").lower() == "true":
+        try:
+            import ncnn
+            gpu_count = ncnn.get_gpu_count()
+            checks.append({
+                "check": "ncnn_vulkan_gpu",
+                "status": "ok" if gpu_count > 0 else "fail",
+                "detail": f"ncnn detected {gpu_count} Vulkan GPU(s)",
+                "fix": None if gpu_count > 0 else "ncnn cannot see a Vulkan GPU (check /dev/dri and the host Vulkan drivers)",
+            })
+        except Exception as ex:
+            checks.append({
+                "check": "ncnn_vulkan_gpu",
+                "status": "fail",
+                "detail": str(ex),
+                "fix": "Verify ncnn + Vulkan installation in the docker7-vulkan image",
+            })
 
     # 4) onnx_provider_pkg — the right onnxruntime build (no vendor shadowing).
+    #    Skip the “GPU requested but no GPU EP” failure on the Vulkan image:
+    #    that image intentionally uses ncnn, not an ONNX GPU EP.
     avail = set(ort.get_available_providers()) if ONNX_AVAILABLE else set()
     gpu_eps = avail & set(_NON_CPU_PROVIDERS)
+    vulkan_image = os.getenv("VULKAN_BACKEND", "").lower() == "true"
+
     if not ONNX_AVAILABLE:
         checks.append({"check": "onnx_provider_pkg", "status": "warn",
                        "detail": "onnxruntime not importable in this image",
                        "fix": "Use an image that ships onnxruntime (docker7 variants do)."})
-    elif state.use_gpu and not gpu_eps and (has_dri or has_dxg or nvidia_ok):
+    elif (state.use_gpu
+          and not vulkan_image
+          and not gpu_eps
+          and (has_dri or has_dxg or nvidia_ok)):
         # Only a *shadowed/wrong* build: GPU intent + a GPU device is actually
         # present, yet no GPU EP. On a plain CPU image (no device) USE_GPU
         # defaults to "true", so without this guard a CPU box would false-fail.
@@ -4773,9 +4804,12 @@ async def doctor():
                               "next to the vendor build shadows it (Azure/CPU only) → silent "
                               "CPU fallback. Pull the clean `docker7-<backend>` image."})
     else:
+        detail = f"available EPs: {sorted(avail)}"
+        if vulkan_image:
+            detail += " (Vulkan/ncnn image — ONNX GPU EPs not expected)"
         checks.append({"check": "onnx_provider_pkg", "status": "ok",
-                       "detail": f"available EPs: {sorted(avail)}", "fix": None})
-
+                       "detail": detail, "fix": None})
+        
     # 4b) rocm_provider_loadable - "available" only means compiled in (issue #98): the ROCm EP
     #     library must also load against the ROCm libraries in this image.
     if "ROCMExecutionProvider" in avail:

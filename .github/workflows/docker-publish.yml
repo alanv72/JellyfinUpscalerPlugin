@@ -50,7 +50,7 @@ concurrency:
 
 env:
   REGISTRY: docker.io
-  IMAGE: kuscheltier/jellyfin-ai-upscaler
+  IMAGE: alanv72/jellyfin-ai-upscaler
   FAMILY: docker7
 
 jobs:
